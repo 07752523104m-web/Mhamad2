@@ -1,0 +1,137 @@
+Put your HTML text here<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>محادثة ومكالمة AES المشفرة</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+        body { background-color: #0b141a; color: #e9edef; margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        
+        .header { background: #202c33; padding: 12px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #3b4a54; }
+        .setup-panel { background: #111b21; padding: 10px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid #3b4a54; }
+        
+        #chat-box { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 10px; background: #0b141a; }
+        .message { max-width: 80%; padding: 10px; border-radius: 8px; font-size: 14px; position: relative; }
+        .sent { background: #005c4b; align-self: flex-end; }
+        .received { background: #202c33; align-self: flex-start; }
+        
+        .controls { background: #202c33; padding: 10px; display: flex; gap: 8px; }
+        input { background: #2a3942; border: 1px solid #3b4a54; padding: 10px; border-radius: 8px; color: white; outline: none; flex: 1; }
+        
+        .btn { border: none; padding: 10px; border-radius: 8px; cursor: pointer; font-weight: bold; background: #00a884; color: white; }
+        .btn-call { width: 45px; height: 45px; border-radius: 50%; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+        
+        #my-id-display { color: #00ffa3; font-weight: bold; font-size: 12px; background: #1a242a; padding: 5px; border-radius: 4px; border: 1px dashed #00a884; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div><strong>نظام مشفر آمن</strong><br><small id="call-status" style="color:#8696a0">جاهز للاتصال</small></div>
+    <button class="btn btn-call" onclick="makeCall()">📞</button>
+</div>
+
+<div class="setup-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span id="my-id-display">جاري توليد العنوان...</span>
+        <button class="btn" style="padding:4px 10px; font-size:12px;" onclick="copyID()">نسخ عنواني</button>
+    </div>
+    <input type="text" id="remote-peer-id" placeholder="الصق عنوان الصديق للمكالمة">
+    <div style="display:flex; gap:5px;">
+        <input type="password" id="aes-key" placeholder="مفتاح التشفير">
+        <input type="text" id="user-name" placeholder="اسمك">
+    </div>
+</div>
+
+<div id="chat-box"></div>
+
+<div class="controls">
+    <input type="text" id="msg-input" placeholder="رسالة مشفرة...">
+    <button class="btn" onclick="sendMessage()">إرسال</button>
+</div>
+
+<audio id="remote-audio" autoplay></audio>
+
+<script>
+    // 1. إعدادات Firebase (ضع رابطك هنا)
+    const firebaseConfig = { databaseURL: "https://YOUR-DB.firebaseio.com" };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database().ref("secure_msgs");
+
+    // 2. إعداد المكالمات (PeerJS)
+    const peer = new Peer();
+    peer.on('open', id => document.getElementById('my-id-display').innerText = "عنوانك: " + id);
+
+    // استقبال المكالمات
+    peer.on('call', call => {
+        if (confirm("مكالمة واردة.. هل تريد الرد؟")) {
+            navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                call.answer(stream);
+                call.on('stream', remStream => {
+                    document.getElementById('remote-audio').srcObject = remStream;
+                    document.getElementById('call-status').innerText = "في مكالمة الآن";
+                });
+            });
+        }
+    });
+
+    // بدء المكالمة
+    function makeCall() {
+        const rId = document.getElementById('remote-peer-id').value;
+        if (!rId) return alert("ادخل عنوان الصديق");
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            const call = peer.call(rId, stream);
+            call.on('stream', remStream => {
+                document.getElementById('remote-audio').srcObject = remStream;
+                document.getElementById('call-status').innerText = "متصل صوتياً";
+            });
+        }).catch(() => alert("يجب استخدام HTTPS وتفعيل المايكروفون"));
+    }
+
+    // 3. الدردشة المشفرة
+    function sendMessage() {
+        const key = document.getElementById('aes-key').value;
+        const msg = document.getElementById('msg-input').value;
+        const name = document.getElementById('user-name').value || "مجهول";
+        if (!key || !msg) return alert("اكمل البيانات");
+
+        const encrypted = CryptoJS.AES.encrypt(msg, key).toString();
+        db.push({ name, msg: encrypted });
+        document.getElementById('msg-input').value = "";
+    }
+
+    db.on('child_added', snap => {
+        const data = snap.val();
+        const key = document.getElementById('aes-key').value;
+        let text = "🔒 مشفرة";
+        try { if(key) text = CryptoJS.AES.decrypt(data.msg, key).toString(CryptoJS.enc.Utf8) || "❌ خطأ بالمفتاح"; } catch(e){}
+
+        const div = document.createElement('div');
+        div.className = `message ${data.name === document.getElementById('user-name').value ? 'sent' : 'received'}`;
+        div.innerHTML = `<small style="color:#00ffa3">${data.name}</small><br>${text}`;
+        document.getElementById('chat-box').appendChild(div);
+        document.getElementById('chat-box').scrollTop = document.getElementById('chat-box').scrollHeight;
+    });
+
+    // 4. وظيفة النسخ (معدلة للموبايل)
+    function copyID() {
+        const text = document.getElementById('my-id-display').innerText.replace("عنوانك: ", "");
+        navigator.clipboard.writeText(text).then(() => alert("تم نسخ العنوان!")).catch(() => {
+            const el = document.createElement('textarea');
+            el.value = text;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            alert("تم النسخ!");
+        });
+    }
+</script>
+</body>
+</html>
